@@ -1,0 +1,79 @@
+<aside class="wp-admin-sidebar" id="wp-admin-sidebar">
+  <a class="wp-admin-brand" href="/" aria-label="TheQuick10 home">
+    <span class="wp-brand-mark">T</span>
+    <span><strong>TheQuick10</strong><small>URL operations</small></span>
+  </a>
+  <nav class="wp-admin-menu" aria-label="Main navigation">
+    <p class="wp-menu-label">CAMPAIGNS</p>
+    <a href="/" id="home-dash"
+      ><span class="wp-menu-icon">⌂</span><span>Campaigns</span></a
+    >
+    <a href="/campaign-imports.html" id="campaign-imports-link"
+      ><span class="wp-menu-icon">↻</span><span>Import history</span></a
+    >
+    <a href="/scheduler/schedule.html" id="schedule-link"
+      ><span class="wp-menu-icon">▦</span><span>Scheduled jobs</span></a
+    >
+    <a href="/scheduler/scheduled-results.html" id="scheduled-results-link"
+      ><span class="wp-menu-icon">☷</span><span>Job results</span></a
+    >
+    <p class="wp-menu-label">REPORTS</p>
+    <a href="/dashboard.html" id="link-activity"
+      ><span class="wp-menu-icon">◷</span><span>Activity logs</span></a
+    >
+    <a href="/analytics/stats.html" id="link-analytics"
+      ><span class="wp-menu-icon">▥</span><span>Usage analytics</span></a
+    >
+    <a href="/resolution-stats/resolutions.html" id="link-resolutions"
+      ><span class="wp-menu-icon">↗</span><span>Resolution stats</span></a
+    >
+    <a href="/time-stats/time-stats.html" id="link-time"
+      ><span class="wp-menu-icon">◴</span><span>Timing stats</span></a
+    >
+    <p class="wp-menu-label">ACCOUNT</p>
+    <a href="/my-account/my-account.html" id="user-account"
+      ><span class="wp-menu-icon">◉</span><span>My account</span></a
+    >
+    <a href="/user-management.html" id="admin-users-link"
+      ><span class="wp-menu-icon">♙</span><span>Users</span></a
+    >
+    <a href="/signup-requests.html" id="link-signup-requests"
+      ><span class="wp-menu-icon">＋</span><span>Signup approvals</span></a
+    >
+  </nav>
+  <div class="wp-sidebar-footer">
+    <a href="/logout"
+      ><span class="wp-menu-icon">↪</span><span>Sign out</span></a
+    >
+  </div>
+</aside>
+<header class="wp-admin-topbar">
+  <div class="wp-breadcrumb">
+    <span>Workspace</span><b>/</b
+    ><strong id="wp-current-page">Campaigns</strong>
+  </div>
+  <div class="wp-topbar-user" id="wp-topbar-user">
+    <button
+      class="wp-user-trigger"
+      id="wp-user-trigger"
+      type="button"
+      aria-expanded="false"
+      aria-haspopup="true"
+      aria-controls="wp-user-menu"
+    >
+      <span class="wp-user-avatar" id="wp-user-avatar">U</span
+      ><span class="wp-user-name" id="wp-user-name">Account</span
+      ><span class="wp-user-chevron" aria-hidden="true"
+        ><i class="fa-solid fa-chevron-down"></i
+      ></span>
+    </button>
+    <div class="wp-user-menu" id="wp-user-menu" role="menu" hidden>
+      <a href="/my-account/my-account.html" role="menuitem"
+        ><span aria-hidden="true">⚙</span> Account settings</a
+      >
+      <a href="/logout" role="menuitem"
+        ><span aria-hidden="true">↪</span> Sign out</a
+      >
+    </div>
+  </div>
+</header>

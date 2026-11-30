@@ -1,0 +1,706 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="author" content="Rupesh Shah" />
+    <meta
+      name="description"
+      content="A powerful and efficient URL resolution web app service that tracks campaign parameters, handles complex redirects, and validates marketing URLs."
+    />
+    <title>Manage Users</title>
+    <link
+      rel="icon"
+      href="https://cdn-icons-png.flaticon.com/512/5220/5220478.png"
+    />
+    <link rel="stylesheet" href="/components/page-loader/loader.css" />
+    <link rel="stylesheet" href="./crm.css" />
+    <link
+      rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/7.3.1/css/all.min.css"
+    />
+    <script>
+      fetch("/api/auth/me")
+        .then((r) => r.json())
+        .then((d) => {
+          if (!d.user) {
+            location.href = "/login";
+          } else if (d.user.role !== "Admin") {
+            location.href = "/index.html";
+          }
+        });
+    </script>
+    <style>
+      body {
+        font-family:
+          "Albert Sans",
+          system-ui,
+          -apple-system;
+        /* background:#0f172a;  */
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        color: #e2e8f0;
+        min-height: 100vh;
+        padding: 20px;
+      }
+      .container {
+        font-family:
+          "Albert Sans",
+          system-ui,
+          -apple-system;
+        max-width: 1400px;
+        margin: 0 auto;
+        background: rgba(255, 255, 255, 0.95);
+        backdrop-filter: blur(20px);
+        border-radius: 20px;
+        box-shadow: 0 20px 40px rgba(0, 0, 0, 0.1);
+        overflow: hidden;
+        animation: fadeInUp 0.6s ease-out;
+      }
+      .card {
+        font-family:
+          "Albert Sans",
+          system-ui,
+          -apple-system;
+        background: #fff;
+        color: #111827;
+        border: 1px solid #fff;
+        border-radius: 0px;
+        padding: 16px;
+      }
+      table {
+        background: #fff;
+        width: 100%;
+        border-collapse: collapse;
+        border-radius: 15px;
+        margin-top: 0;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+        overflow: hidden;
+      }
+      input,
+      select {
+        background: #fff;
+        color: #111827;
+        border: 1px solid #374151;
+        padding: 10px 12px;
+        border-radius: 8px;
+      }
+      button {
+        background: #4f46e5;
+        color: #fff;
+        border: none;
+        padding: 10px 14px;
+        border-radius: 8px;
+        cursor: pointer;
+      }
+      td {
+        padding: 20px 15px;
+        border-bottom: 1px solid #f1f5f9;
+        word-wrap: break-word;
+        max-width: 200px;
+        vertical-align: middle;
+      }
+      th {
+        background: linear-gradient(135deg, #f8fafc 0%, #e2e8f0 100%);
+        color: #1e293b;
+        padding: 20px 15px;
+        text-align: left;
+        font-weight: bold;
+        text-transform: capitalize;
+        letter-spacing: 0.5px;
+        font-size: 1rem;
+        border-bottom: 3px solid #6366f1;
+      }
+      .row {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .muted {
+        /* color:#94a3b8; */
+        color: #fff;
+        font-size: 1.1rem;
+        opacity: 0.9;
+        font-weight: 300;
+      }
+      .danger {
+        /* background:#b91c1c;  */
+        background: none;
+      }
+      .success {
+        background: #059669;
+      }
+      .controls {
+        display: flex;
+        gap: 8px;
+        margin-bottom: 8px;
+        flex-wrap: wrap;
+      }
+      .header {
+        background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+        color: white;
+        padding: 18px 40px;
+        text-align: center;
+      }
+      .table-scroll {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+      }
+      .table-header-time {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        color: white;
+        padding-left: 15px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        border-radius: 16px 16px 0px 0px;
+        margin-top: 20px;
+      }
+      /* Modal Styles */
+      .modal {
+        display: none;
+        position: fixed;
+        z-index: 1000;
+        left: 0;
+        top: 0;
+        width: 100%;
+        height: 100%;
+        background-color: rgba(0, 0, 0, 0.5);
+        backdrop-filter: blur(5px);
+      }
+      .modal-content {
+        background-color: #fff;
+        margin: 5% auto;
+        padding: 20px;
+        border: 1px solid #888;
+        border-radius: 15px;
+        width: 90%;
+        max-width: 500px;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+      }
+      .modal-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 20px;
+      }
+      .modal-header h2 {
+        margin: 0;
+        color: #1e293b;
+      }
+      .close {
+        color: #aaa;
+        font-size: 28px;
+        font-weight: bold;
+        cursor: pointer;
+      }
+      .close:hover {
+        color: #000;
+      }
+      .form-group {
+        margin-bottom: 15px;
+      }
+      .form-group label {
+        display: block;
+        margin-bottom: 5px;
+        font-weight: bold;
+        color: #374151;
+      }
+      .form-group input {
+        width: 95%;
+        padding: 10px;
+        border: 1px solid #d1d5db;
+        border-radius: 8px;
+        font-size: 14px;
+      }
+      .modal-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 10px;
+        margin-top: 20px;
+        width: 100%;
+      }
+      .btn-secondary {
+        background: #6b7280;
+      }
+      .btn-secondary:hover {
+        background: #4b5563;
+      }
+      /* Network Toast - Glassomorphism & Responsive */
+      .network-toast {
+        position: fixed;
+        bottom: 20px;
+        left: 50%;
+        transform: translateX(-50%);
+        max-width: 90vw;
+        padding: 14px 24px;
+        border-radius: 16px;
+        font-size: 1rem;
+        font-weight: 500;
+        color: #fff;
+        /* background: rgba(99, 102, 241, 0.25); */
+        background: #6365f1a3;
+        backdrop-filter: blur(14px);
+        -webkit-backdrop-filter: blur(14px);
+        box-shadow: 0 8px 28px rgba(0, 0, 0, 0.3);
+        border: 1px solid rgba(255, 255, 255, 0.15);
+        z-index: 9999;
+        text-align: center;
+        transition: all 0.3s ease;
+        word-break: break-word;
+      }
+
+      /* Hidden state */
+      .network-toast.hidden {
+        opacity: 0;
+        transform: translateX(-50%) translateY(20px);
+        pointer-events: none;
+      }
+
+      /* Mobile adjustments */
+      @media (max-width: 480px) {
+        .network-toast {
+          font-size: 0.9rem;
+          padding: 12px 16px;
+          bottom: 16px;
+        }
+      }
+    </style>
+    <link
+      id="navbar-css"
+      rel="stylesheet"
+      href="/components/navbar/navbar.css"
+    />
+    <link rel="stylesheet" href="/ui.css" />
+  </head>
+  <body class="wp-admin-body">
+    <div id="navbar-root"></div>
+    <div class="container">
+      <div class="header user-page-header">
+        <div>
+          <h1>👥 Manage Users</h1>
+          <p class="muted">Admins can create, update roles, and delete users</p>
+        </div>
+        <button
+          type="button"
+          class="btn-primary user-create-btn"
+          onclick="openCreate()"
+        >
+          ＋ Create User
+        </button>
+      </div>
+      <section class="role-access-guide" aria-labelledby="role-access-title">
+        <div class="role-access-heading">
+          <div>
+            <p class="eyebrow">ACCESS OVERVIEW</p>
+            <h2 id="role-access-title">User roles and permissions</h2>
+          </div>
+          <p>
+            Use this guide when assigning a role. Admins have full access; other
+            roles see only the tools listed.
+          </p>
+        </div>
+        <div class="role-access-grid">
+          <article class="role-access-card role-admin">
+            <h3><span aria-hidden="true">♙</span> Admin</h3>
+            <p>
+              Full access to campaigns, scheduled jobs, all reports, account
+              settings, user management, and signup approvals.
+            </p>
+          </article>
+          <article class="role-access-card role-coordinator">
+            <h3><span aria-hidden="true">▦</span> Coordinator</h3>
+            <p>
+              Manage scheduled jobs and view job results, Activity logs for
+              their own account, and My Account.
+            </p>
+          </article>
+          <article class="role-access-card role-analytics">
+            <h3><span aria-hidden="true">▥</span> Analytics</h3>
+            <p>
+              View Usage Analytics, Resolution Stats, Timing Stats, and My
+              Account.
+            </p>
+          </article>
+          <article class="role-access-card role-subscriber">
+            <h3><span aria-hidden="true">◉</span> Subscriber</h3>
+            <p>
+              Access Campaigns, Activity logs for their own account, and My
+              Account.
+            </p>
+          </article>
+        </div>
+      </section>
+      <div class="card">
+        <div class="controls user-management-toolbar">
+          <input id="q" placeholder="Search by name, username or email" />
+          <button type="button" class="btn-secondary">Search users</button>
+        </div>
+        <div class="table-header-time">
+          <h2>User Details</h2>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>User ID</th>
+                <th>Name</th>
+                <th>Username</th>
+                <th>Email</th>
+                <th>Role</th>
+                <th>Created (IST)</th>
+                <th>Updated (IST)</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="tbody"></tbody>
+          </table>
+        </div>
+        <div class="user-list-pagination">
+          <span id="userListPageInfo">Page 1</span>
+          <div>
+            <button id="userListPrevious" type="button" disabled>
+              ← Previous</button
+            ><button id="userListNext" type="button" disabled>Next →</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <!-- Password Change Modal -->
+    <div id="passwordModal" class="modal">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h2>Change Password</h2>
+          <span class="close" onclick="closePasswordModal()">&times;</span>
+        </div>
+        <form id="passwordForm">
+          <div class="form-group">
+            <label for="newPassword">New Password:</label>
+            <div style="position: relative">
+              <input
+                type="password"
+                placeholder="Enter New Password"
+                id="newPassword"
+                required
+              />
+              <button
+                type="button"
+                class="toggle-password"
+                onclick="togglePassword('newPassword')"
+                style="
+                  position: absolute;
+                  right: 10px;
+                  top: 50%;
+                  transform: translateY(-50%);
+                  border: none;
+                  background: none;
+                  cursor: pointer;
+                "
+              >
+                👁️
+              </button>
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="confirmPassword">Confirm Password:</label>
+            <div style="position: relative">
+              <input
+                type="password"
+                placeholder="Confirm Password"
+                id="confirmPassword"
+                required
+              />
+              <button
+                type="button"
+                class="toggle-password"
+                onclick="togglePassword('confirmPassword')"
+                style="
+                  position: absolute;
+                  right: 10px;
+                  top: 50%;
+                  transform: translateY(-50%);
+                  border: none;
+                  background: none;
+                  cursor: pointer;
+                "
+              >
+                👁️
+              </button>
+            </div>
+          </div>
+          <div class="modal-actions">
+            <button
+              type="button"
+              class="btn-secondary"
+              onclick="closePasswordModal()"
+            >
+              Cancel
+            </button>
+            <button type="submit" class="success">Update Password</button>
+          </div>
+        </form>
+      </div>
+    </div>
+    <!-- Create User Modal -->
+    <div id="createUserModal" class="modal">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h2>Create User</h2>
+          <span class="close" onclick="closeCreateModal()">&times;</span>
+        </div>
+        <form id="createUserForm">
+          <div class="form-group">
+            <label for="createName">Name:</label>
+            <input type="text" id="createName" required />
+          </div>
+          <div class="form-group">
+            <label for="createUsername">Username:</label>
+            <input type="text" id="createUsername" required />
+          </div>
+          <div class="form-group">
+            <label for="createEmail">Email:</label>
+            <input type="email" id="createEmail" />
+          </div>
+          <div class="form-group">
+            <label for="createPassword">Password:</label>
+            <input type="password" id="createPassword" required />
+          </div>
+          <div class="form-group">
+            <label for="createRole">Role:</label>
+            <select id="createRole">
+              <option>Admin</option>
+              <option selected>Subscriber</option>
+              <option>Analytics</option>
+              <option>Coordinator</option>
+            </select>
+          </div>
+          <div class="modal-actions">
+            <button
+              type="button"
+              class="btn-secondary"
+              onclick="closeCreateModal()"
+            >
+              Cancel
+            </button>
+            <button type="submit" class="success">Create User</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <script>
+      const tbody = document.getElementById("tbody");
+      const qEl = document.getElementById("q");
+      let currentUserId = null;
+      let currentPage = 1;
+      const userPageSize = 50;
+
+      function toIST(ts) {
+        if (!ts) return "";
+        const d = new Date(ts);
+        return d.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
+      }
+      async function loadUsers(page = currentPage) {
+        currentPage = page;
+        const url = new URL("/api/users", location.origin);
+        if (qEl.value.trim()) url.searchParams.set("q", qEl.value.trim());
+        url.searchParams.set("page", currentPage);
+        url.searchParams.set("pageSize", userPageSize);
+        const res = await fetch(url);
+        const data = await res.json();
+        if (!(data.users || []).length && currentPage > 1) {
+          return loadUsers(currentPage - 1);
+        }
+        tbody.innerHTML = (data.users || [])
+          .map(
+            (u) => `
+        <tr>
+          <td>${u.id}</td>
+          <td><input value="${u.name || ""}" onchange="save(${u.id}, {name:this.value})"></td>
+          <td><input value="${u.username}" onchange="save(${u.id}, {username:this.value})"></td>
+          <td><input value="${u.email || ""}" onchange="save(${u.id}, {email:this.value})"></td>
+          <td>
+            <select onchange="save(${u.id}, {role:this.value})">
+              <option ${u.role === "Admin" ? "selected" : ""}>Admin</option>
+              <option ${u.role === "Subscriber" ? "selected" : ""}>Subscriber</option>
+              <option ${u.role === "Analytics" ? "selected" : ""}>Analytics</option>
+              <option ${u.role === "Coordinator" ? "selected" : ""}>Coordinator</option>
+            </select>
+          </td>
+          <td>${toIST(u.created_at)}</td>
+          <td>${toIST(u.updated_at)}</td>
+          <td>
+            <button class="danger" onclick="openPasswordModal(${u.id})">🖊</button>
+            <button class="danger" onclick="del(${u.id})">🗑</button>
+          </td>
+        </tr>
+      `,
+          )
+          .join("");
+        const totalPages = Math.max(
+          1,
+          Math.ceil(Number(data.total || 0) / userPageSize),
+        );
+        document.getElementById("userListPageInfo").textContent =
+          `Page ${currentPage} of ${totalPages} · ${data.total || 0} users`;
+        document.getElementById("userListPrevious").disabled = currentPage <= 1;
+        document.getElementById("userListNext").disabled =
+          currentPage >= totalPages;
+      }
+      async function save(id, body) {
+        await fetch("/api/users/" + id, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        loadUsers();
+      }
+      function openCreate() {
+        document.getElementById("createUserModal").style.display = "block";
+      }
+      function closeCreateModal() {
+        document.getElementById("createUserModal").style.display = "none";
+      }
+      document
+        .getElementById("createUserForm")
+        .addEventListener("submit", async function (e) {
+          e.preventDefault();
+          const name = document.getElementById("createName").value;
+          const username = document.getElementById("createUsername").value;
+          const email = document.getElementById("createEmail").value;
+          const password = document.getElementById("createPassword").value;
+          const role = document.getElementById("createRole").value;
+          if (!username || !password) return;
+          await fetch("/api/users", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name, username, email, password, role }),
+          });
+          closeCreateModal();
+          loadUsers();
+        });
+      async function del(id) {
+        if (
+          !(await window.showConfirmModal({
+            title: "Delete this user?",
+            message: `User ${id} will lose access and be removed from this account.`,
+            confirmText: "Delete user",
+          }))
+        )
+          return;
+        await fetch("/api/users/" + id, { method: "DELETE" });
+        loadUsers();
+      }
+      document
+        .getElementById("userListPrevious")
+        .addEventListener("click", () =>
+          loadUsers(Math.max(1, currentPage - 1)),
+        );
+      document
+        .getElementById("userListNext")
+        .addEventListener("click", () => loadUsers(currentPage + 1));
+      document
+        .querySelector(".user-management-toolbar .btn-secondary")
+        .addEventListener("click", () => loadUsers(1));
+
+      // Password change modal functions
+      function openPasswordModal(userId) {
+        currentUserId = userId;
+        document.getElementById("passwordModal").style.display = "block";
+        document.getElementById("newPassword").value = "";
+        document.getElementById("confirmPassword").value = "";
+      }
+
+      function closePasswordModal() {
+        document.getElementById("passwordModal").style.display = "none";
+        currentUserId = null;
+      }
+
+      // Handle password form submission
+      document
+        .getElementById("passwordForm")
+        .addEventListener("submit", async function (e) {
+          e.preventDefault();
+
+          const newPassword = document.getElementById("newPassword").value;
+          const confirmPassword =
+            document.getElementById("confirmPassword").value;
+
+          if (newPassword !== confirmPassword) {
+            alert("Passwords do not match!");
+            return;
+          }
+
+          if (newPassword.length < 6) {
+            alert("Password must be at least 6 characters long!");
+            return;
+          }
+
+          try {
+            const response = await fetch("/api/users/" + currentUserId, {
+              method: "PUT",
+              headers: {
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({ password: newPassword }),
+            });
+
+            if (response.ok) {
+              alert("Password updated successfully!");
+              closePasswordModal();
+              loadUsers();
+            } else {
+              const error = await response.json();
+              alert(
+                "Error updating password: " + (error.error || "Unknown error"),
+              );
+            }
+          } catch (error) {
+            alert("Error updating password: " + error.message);
+          }
+        });
+
+      loadUsers();
+
+      //Show Hide password
+      function togglePassword(fieldId) {
+        const passwordInput = document.getElementById(fieldId);
+        if (passwordInput.type === "password") {
+          passwordInput.type = "text";
+        } else {
+          passwordInput.type = "password";
+        }
+      }
+
+      //Network Connectio toast js
+      function showNetworkToast(message, type) {
+        const toast = document.getElementById("network-toast");
+        toast.textContent = message;
+        toast.className = `network-toast ${type}`;
+        toast.classList.remove("hidden");
+
+        // Auto-hide for online state
+        if (type === "online") {
+          setTimeout(() => {
+            toast.classList.add("hidden");
+          }, 3000);
+        }
+      }
+
+      // Initial check
+      if (!navigator.onLine) {
+        showNetworkToast("You're offline. Check your connection.", "offline");
+      }
+
+      // Listen for changes
+      window.addEventListener("offline", () => {
+        showNetworkToast("You're offline. Check your connection.", "offline");
+      });
+
+      window.addEventListener("online", () => {
+        showNetworkToast("You're back online 🎉", "online");
+      });
+    </script>
+    <script src="/components/page-loader/loader.js"></script>
+    <script src="./components/navbar/navbar.js" defer></script>
+  </body>
+</html>
