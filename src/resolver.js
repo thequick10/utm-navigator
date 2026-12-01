@@ -68,12 +68,31 @@ export function getRegionZoneMap() {
   };
 }
 
-export function getLastValidRedirectUrl(chain) {
+function normalizedComparableUrl(value) {
+  try {
+    const parsed = new URL(value);
+    if (!['http:', 'https:'].includes(parsed.protocol)) return null;
+    parsed.hash = '';
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+export function isChangedResolutionUrl(inputUrl, candidateUrl) {
+  const input = normalizedComparableUrl(inputUrl);
+  const candidate = normalizedComparableUrl(candidateUrl);
+  return Boolean(candidate && input && candidate !== input);
+}
+
+export function getLastValidRedirectUrl(chain, sourceUrl = null) {
+  const source = sourceUrl ? normalizedComparableUrl(sourceUrl) : null;
   if (!Array.isArray(chain)) return null;
   for (let index = chain.length - 1; index >= 0; index--) {
     const candidate = chain[index];
     if (typeof candidate !== 'string' || !candidate.trim() || /^(about:blank|chrome-error:\/\/)/i.test(candidate.trim())) continue;
-    try { if (['http:', 'https:'].includes(new URL(candidate).protocol)) return candidate; } catch {}
+    const comparable = normalizedComparableUrl(candidate);
+    if (comparable && comparable !== source) return candidate;
   }
   return null;
 }
@@ -218,6 +237,10 @@ export async function resolveWithBrowserAPI(inputUrl, region = "US", uaType) {
         navigationStage = 'final_url_validation';
         finalUrl = page.url();
         if (!isResolutionUrl(finalUrl)) throw new Error(`Invalid final destination: ${finalUrl || 'empty URL'}`);
+        if (redirectChain.at(-1) !== finalUrl) redirectChain.push(finalUrl);
+        if (!isChangedResolutionUrl(inputUrl, finalUrl)) {
+          throw new Error('No redirect destination; URL remained unchanged.');
+        }
         lastAttempt = { attempt: attempt + 1, timeoutMs: navigationTimeoutMs, durationMs: Date.now() - attemptStartedAt, navigationStage: 'completed', httpStatus, failureCode: null, outcome: 'navigated', finalUrl };
         logNavigationAttempt(requestId, normalizedRegion, inputUrl, lastAttempt);
         break;
@@ -237,11 +260,27 @@ export async function resolveWithBrowserAPI(inputUrl, region = "US", uaType) {
       }
     }
     let ipData = { error: 'IP lookup unavailable' };
+    let countryVerificationAttempts = [];
+    const inlineLookupStartedAt = Date.now();
     try {
       ipData = await fetchIPData(page);
-      if (ipData.error) ipData = await fetchCountryFromIsolatedSession(normalizedRegion, ipData.error);
+      countryVerificationAttempts = ipData.lookupAttempts || [];
+      if (ipData.error) {
+        const initialError = ipData.error;
+        ipData = await fetchCountryFromIsolatedSession(normalizedRegion, initialError);
+        const initialAttempts = countryVerificationAttempts;
+        countryVerificationAttempts = [...initialAttempts, ...(ipData.lookupAttempts || []).map((lookup, index) => ({ ...lookup, attempt: initialAttempts.length + index + 1 }))];
+      }
     } catch (error) {
+      countryVerificationAttempts = [{ attempt: 1, source: 'resolution-page-context', durationMs: Date.now() - inlineLookupStartedAt, outcome: 'failed', error: redactSecrets(error.message) }];
       ipData = await fetchCountryFromIsolatedSession(normalizedRegion, error.message);
+      countryVerificationAttempts = [...countryVerificationAttempts, ...(ipData.lookupAttempts || []).map((lookup, index) => ({ ...lookup, attempt: countryVerificationAttempts.length + index + 1 }))];
+    }
+    for (const lookup of countryVerificationAttempts) {
+      console.info(JSON.stringify({ event: 'country_verification_attempt', timestamp: new Date().toISOString(), requestId, requestedCountry: normalizedRegion, attempt: lookup.attempt, source: lookup.source, durationMs: lookup.durationMs, outcome: lookup.outcome, error: lookup.error || null }));
+    }
+    if (ipData.source && !countryVerificationAttempts.length) {
+      console.info(JSON.stringify({ event: 'country_verification_attempt', timestamp: new Date().toISOString(), requestId, requestedCountry: normalizedRegion, attempt: 1, source: ipData.source, outcome: 'verified', actualCountry: ipData.country_code || null }));
     }
     const actualCountry = String(ipData?.country_code || '').toUpperCase() || null;
     const countryMatch = actualCountry ? actualCountry === normalizedRegion : null;
@@ -249,17 +288,16 @@ export async function resolveWithBrowserAPI(inputUrl, region = "US", uaType) {
       ? `Country mismatch: requested ${normalizedRegion}, observed ${actualCountry}.`
       : `Country verification unavailable for requested ${normalizedRegion}: ${ipData?.error || 'no IP country data returned'}.`;
     if (verificationError) {
-      finalUrl = getLastValidRedirectUrl(redirectChain);
-    } else if (isResolutionUrl(finalUrl) && redirectChain.at(-1) !== finalUrl) {
-      redirectChain.push(finalUrl);
+      finalUrl = getLastValidRedirectUrl(redirectChain, inputUrl) || (isChangedResolutionUrl(inputUrl, finalUrl) ? finalUrl : null);
     }
-    console.info(JSON.stringify({ event: 'url_resolution', requestId, timestamp: new Date().toISOString(), requestedCountry: normalizedRegion, actualCountry, countryMatch, ip: ipData?.ip || null, ipVerificationSource: ipData?.source || null, ipLookupError: ipData?.error || null, host: new URL(inputUrl).host, stage: verificationError ? 'country_verification_failed' : 'completed', queueWaitMs: slot.queueWaitMs, durationMs: Date.now() - startedAt, retryCount, navigationTimeoutMs, finalHost: isResolutionUrl(finalUrl) ? new URL(finalUrl).host : null }));
-    return { finalUrl, redirectChain, ipData, requestId, durationMs: Date.now() - startedAt, retryCount, navigationTimeoutMs, countryMatch, verificationError, navigationAttempt: lastAttempt, error: !isResolutionUrl(finalUrl) ? 'Not Resolved' : verificationError };
+    const stage = countryMatch === false ? 'country_mismatch' : countryMatch === null ? 'country_verification_unavailable' : 'completed';
+    console.info(JSON.stringify({ event: 'url_resolution', requestId, timestamp: new Date().toISOString(), requestedCountry: normalizedRegion, actualCountry, countryMatch, ip: ipData?.ip || null, ipVerificationSource: ipData?.source || null, ipLookupError: ipData?.error || null, host: new URL(inputUrl).host, stage, queueWaitMs: slot.queueWaitMs, durationMs: Date.now() - startedAt, retryCount, navigationTimeoutMs, finalHost: isResolutionUrl(finalUrl) ? new URL(finalUrl).host : null }));
+    return { finalUrl, redirectChain, ipData, requestId, durationMs: Date.now() - startedAt, retryCount, navigationTimeoutMs, countryMatch, verificationError, navigationAttempt: lastAttempt, error: !isResolutionUrl(finalUrl) ? 'Not Resolved' : countryMatch === false ? verificationError : null };
   } catch (error) {
     let host = null;
     try { host = new URL(inputUrl).host; } catch {}
     console.error(JSON.stringify({ event: 'url_resolution', requestId, timestamp: new Date().toISOString(), region: normalizedRegion, host, stage: 'failed', queueWaitMs: slot?.queueWaitMs || 0, durationMs: Date.now() - startedAt, retryCount, navigationTimeoutMs, error: redactSecrets(error.message), stack: redactSecrets(error.stack) }));
-    return { finalUrl: getLastValidRedirectUrl(redirectChain), error: error.message, redirectChain, requestId, durationMs: Date.now() - startedAt, retryCount, navigationTimeoutMs, navigationAttempt: lastAttempt };
+    return { finalUrl: getLastValidRedirectUrl(redirectChain, inputUrl), error: error.message, redirectChain, requestId, durationMs: Date.now() - startedAt, retryCount, navigationTimeoutMs, navigationAttempt: lastAttempt };
   } finally {
     if (page) await page.close().catch(() => {});
     if (browser && (ownsBrowser || retryBrowserOwned)) await safeCloseBrowser(browser);
@@ -481,11 +519,13 @@ async function fetchIPData(page) {
   // sessions are limited to one top-level navigation domain.
   return page.evaluate(async () => {
     const lookupErrors = [];
+    const lookupAttempts = [];
     const providers = [
       { url: 'https://ipapi.co/json/', parse: data => data },
       { url: 'https://ipwho.is/', parse: data => data }
     ];
     for (const provider of providers) {
+      const attemptStartedAt = Date.now();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 5000);
       try {
@@ -495,39 +535,52 @@ async function fetchIPData(page) {
         if (data.success === false) throw new Error(data.message || 'Provider rejected lookup');
         const countryCode = String(data.country_code || data.countryCode || '').toUpperCase();
         if (data.ip && /^[A-Z]{2}$/.test(countryCode)) {
-          return { ip: data.ip, country: data.country_name || data.country || null, country_code: countryCode, region: data.region || data.region_name || null, source: 'resolution_session' };
+          lookupAttempts.push({ attempt: lookupAttempts.length + 1, source: new URL(provider.url).hostname, durationMs: Date.now() - attemptStartedAt, outcome: 'verified' });
+          return { ip: data.ip, country: data.country_name || data.country || null, country_code: countryCode, region: data.region || data.region_name || null, source: 'resolution_session', lookupAttempts };
         }
         throw new Error('Provider returned no IP or valid ISO country code');
       } catch (error) {
-        lookupErrors.push(`${new URL(provider.url).hostname}: ${error.message || 'lookup failed'}`);
+        const errorText = error?.name === 'AbortError'
+          ? 'request timed out after 5000 ms'
+          : error.message || 'lookup failed';
+        lookupErrors.push(`${new URL(provider.url).hostname}: ${errorText}`);
+        lookupAttempts.push({ attempt: lookupAttempts.length + 1, source: new URL(provider.url).hostname, durationMs: Date.now() - attemptStartedAt, outcome: 'failed', error: errorText });
       } finally {
         clearTimeout(timer);
       }
     }
-    return { error: lookupErrors.join('; ') || 'All IP geolocation providers failed' };
+    return { error: lookupErrors.join('; ') || 'All IP geolocation providers failed', lookupAttempts };
   });
 }
 
 async function fetchCountryFromIsolatedSession(region, previousError = '') {
-  let probeBrowser;
-  let page;
-  try {
-    // Bright Data requires a fresh browser session for a different top-level
-    // domain. This fallback still uses the requested country zone.
-    probeBrowser = await connectBrowser(region);
-    page = await setupPage(probeBrowser, 'desktop');
-    const response = await page.goto('https://ipwho.is/', { waitUntil: 'load', timeout: 8000 });
-    if (!response?.ok()) throw new Error(`IP country probe returned HTTP ${response?.status() ?? 'no response'}`);
-    const data = await response.json();
-    const countryCode = String(data.country_code || '').toUpperCase();
-    if (data.success === false || !data.ip || !/^[A-Z]{2}$/.test(countryCode)) throw new Error(data.message || 'Probe returned no IP or valid ISO country code');
-    return { ip: data.ip, country: data.country || null, country_code: countryCode, region: data.region || null, source: 'isolated_country_probe', warning: previousError || null };
-  } catch (error) {
-    return { error: [previousError, error.message].filter(Boolean).join('; ') };
-  } finally {
-    if (page) await page.close().catch(() => {});
-    if (probeBrowser) await safeCloseBrowser(probeBrowser);
+  let lastError = previousError;
+  const lookupAttempts = [];
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    let probeBrowser;
+    let page;
+    const startedAt = Date.now();
+    try {
+      // Use a fresh requested-country session per attempt so navigation and
+      // lookup work cannot destroy the destination page's execution context.
+      probeBrowser = await connectBrowser(region);
+      page = await setupPage(probeBrowser, 'desktop');
+      const response = await page.goto('https://ipwho.is/', { waitUntil: 'load', timeout: 8000 });
+      if (!response?.ok()) throw new Error(`IP country probe returned HTTP ${response?.status() ?? 'no response'}`);
+      const data = await response.json();
+      const countryCode = String(data.country_code || '').toUpperCase();
+      if (data.success === false || !data.ip || !/^[A-Z]{2}$/.test(countryCode)) throw new Error(data.message || 'Probe returned no IP or valid ISO country code');
+      lookupAttempts.push({ attempt: lookupAttempts.length + 1, source: 'ipwho.is', durationMs: Date.now() - startedAt, outcome: 'verified', actualCountry: countryCode });
+      return { ip: data.ip, country: data.country || null, country_code: countryCode, region: data.region || null, source: 'isolated_country_probe', warning: previousError || null, lookupAttempts };
+    } catch (error) {
+      lastError = error.message || 'Country probe failed';
+      lookupAttempts.push({ attempt: lookupAttempts.length + 1, source: 'ipwho.is', durationMs: Date.now() - startedAt, outcome: attempt < 2 ? 'retrying' : 'unavailable', error: redactSecrets(lastError) });
+    } finally {
+      if (page) await page.close().catch(() => {});
+      if (probeBrowser) await safeCloseBrowser(probeBrowser);
+    }
   }
+  return { error: [previousError, lastError].filter(Boolean).join('; '), lookupAttempts };
 }
 
 /**

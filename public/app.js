@@ -16,6 +16,19 @@ const isUsableFinalUrlClient = (value) => {
     return false;
   }
 };
+const isMeaningfulFinalUrlClient = (original, candidate) => {
+  if (!isUsableFinalUrlClient(candidate)) return false;
+  try {
+    const normalize = (value) => {
+      const parsed = new URL(value);
+      parsed.hash = "";
+      return parsed.href;
+    };
+    return normalize(original) !== normalize(candidate);
+  } catch {
+    return false;
+  }
+};
 const escapeHtmlClient = (value) =>
   String(value ?? "").replace(
     /[&<>"']/g,
@@ -205,13 +218,19 @@ function loadCampaigns() {
   const stored = localStorage.getItem("campaigns");
   if (stored) {
     const savedCampaigns = JSON.parse(stored).map((campaign) => {
-      if (
-        campaign.finalUrl !== "Loading..." &&
-        !isUsableFinalUrlClient(campaign.finalUrl)
-      )
+      if (campaign.finalUrl !== "Loading..." && !isUsableFinalUrlClient(campaign.finalUrl))
         return {
           ...campaign,
-          finalUrl: "Resolution failed: Invalid or browser error destination",
+          finalUrl: null,
+          resolutionStatus: "failed",
+          failureReason: campaign.failureReason || "Invalid or browser error destination",
+        };
+      if (campaign.finalUrl !== "Loading..." && !isMeaningfulFinalUrlClient(campaign.url, campaign.finalUrl))
+        return {
+          ...campaign,
+          finalUrl: null,
+          resolutionStatus: "failed",
+          failureReason: "No redirect destination; URL remained unchanged.",
         };
       return campaign;
     });
@@ -312,12 +331,10 @@ async function resolveFinalUrlDetails(
   region = "US",
   uaType = "random",
 ) {
-  const fallback = "Resolution failed";
-
   try {
     if (!inputUrl || typeof inputUrl !== "string") {
       console.error("❌ Invalid URL input");
-      return { finalUrl: fallback };
+      return { finalUrl: null, resolutionFailed: true, failureReason: "Invalid URL input." };
     }
 
     // Trim and sanitize input
@@ -326,7 +343,7 @@ async function resolveFinalUrlDetails(
       new URL(trimmedUrl); // validate format
     } catch {
       console.error("❌ Malformed URL:", trimmedUrl);
-      return { finalUrl: fallback };
+      return { finalUrl: null, resolutionFailed: true, failureReason: "Malformed URL." };
     }
 
     // ✅ Use region and uaType passed as argument (not from dropdown)
@@ -357,10 +374,11 @@ async function resolveFinalUrlDetails(
         errorData.details ||
         errorData.error ||
         `Server responded with ${response.status}`;
+      const errorFinalUrl = isMeaningfulFinalUrlClient(trimmedUrl, errorData.finalUrl)
+        ? errorData.finalUrl
+        : null;
       return {
-        finalUrl: isUsableFinalUrlClient(errorData.finalUrl)
-          ? errorData.finalUrl
-          : `Resolution failed: ${reason}`,
+        finalUrl: errorFinalUrl,
         requestedRegion: String(
           errorData.requestedRegion || selectedRegion,
         ).toUpperCase(),
@@ -382,12 +400,13 @@ async function resolveFinalUrlDetails(
         requestId: errorData.requestId || null,
         redirectChain: errorData.redirectChain || [],
         resolutionFailed: true,
+        failureReason: reason,
       };
     }
 
     const data = await response.json();
 
-    if (data?.finalUrl && isUsableFinalUrlClient(data.finalUrl)) {
+    if (data?.finalUrl && isMeaningfulFinalUrlClient(trimmedUrl, data.finalUrl)) {
       // console.log(`✅ Final URL for [${selectedRegion}]:`, data.finalUrl);
       console.log(
         `✅ Final URL for [${selectedRegion}] [${selectedUaType}]:`,
@@ -418,15 +437,16 @@ async function resolveFinalUrlDetails(
       };
     } else {
       console.warn("⚠️ No finalUrl in response");
-      return { finalUrl: fallback };
+      return { finalUrl: null, resolutionFailed: true, failureReason: "No valid redirect destination was returned." };
     }
   } catch (err) {
     console.error("❌ Error resolving URL:", err.message);
     return {
-      finalUrl: `${fallback}: ${err.message}`,
+      finalUrl: null,
       redirectChain: [],
       resolutionFailed: true,
       verificationError: err.message,
+      failureReason: err.message,
     };
   }
 }
@@ -480,12 +500,10 @@ async function addCampaign() {
     verificationSource: resolution.verificationSource,
     redirectChain: resolution.redirectChain || [],
     requestId: resolution.requestId || null,
-    resolutionStatus: resolution.resolutionFailed
-      ? "failed"
-      : isUsableFinalUrlClient(finalUrl)
-        ? "resolved"
-        : "failed",
-    failureReason: resolution.verificationError || null,
+    resolutionStatus: !resolution.resolutionFailed && isMeaningfulFinalUrlClient(url, finalUrl)
+      ? "resolved"
+      : "failed",
+    failureReason: resolution.failureReason || resolution.verificationError || (!isMeaningfulFinalUrlClient(url, finalUrl) ? "No redirect destination; URL remained unchanged." : null),
     uaType: uaType,
   };
 
@@ -506,7 +524,7 @@ async function addCampaign() {
 
   showNotification(
     resolution.resolutionFailed
-      ? `URL loaded, but country verification failed for ${String(country).toUpperCase()}.`
+      ? `URL resolution failed for ${String(country).toUpperCase()}: ${resolution.failureReason || resolution.verificationError || "No redirect destination found."}`
       : `Resolution for ${String(country).toUpperCase()} (${uaType}) added successfully!`,
     resolution.resolutionFailed ? "error" : "success",
   );
@@ -573,8 +591,8 @@ async function refreshAllUrls() {
           );
           const finalUrl = resolution.finalUrl;
 
-          if (resolution.resolutionFailed) {
-            campaign.finalUrl = finalUrl;
+          if (resolution.resolutionFailed || !isMeaningfulFinalUrlClient(campaign.url, finalUrl)) {
+            campaign.finalUrl = isMeaningfulFinalUrlClient(campaign.url, finalUrl) ? finalUrl : null;
             campaign.redirectChain = resolution.redirectChain || [];
             campaign.actualCountry = resolution.actualRegion || null;
             campaign.actualCountryName = resolution.actualCountryName || null;
@@ -584,7 +602,7 @@ async function refreshAllUrls() {
               resolution.verificationStatus || "unavailable";
             campaign.verificationError = resolution.verificationError || null;
             campaign.resolutionStatus = "failed";
-            campaign.failureReason = resolution.verificationError || finalUrl;
+            campaign.failureReason = resolution.failureReason || resolution.verificationError || "No redirect destination; URL remained unchanged.";
             errorCount++;
             renderTable();
             return;
@@ -592,7 +610,7 @@ async function refreshAllUrls() {
 
           // Validate the resolved URL
           if (
-            !isUsableFinalUrlClient(finalUrl) ||
+            !isMeaningfulFinalUrlClient(campaign.url, finalUrl) ||
             finalUrl === "Loading..." ||
             finalUrl.startsWith("chrome-error://") ||
             finalUrl.includes("chromewebdata")
@@ -600,7 +618,7 @@ async function refreshAllUrls() {
             throw new Error("Invalid resolution result");
           }
 
-          campaign.finalUrl = finalUrl;
+          campaign.finalUrl = isMeaningfulFinalUrlClient(campaign.url, finalUrl) ? finalUrl : null;
           campaign.redirectChain = resolution.redirectChain || [];
           campaign.actualCountry = resolution.actualRegion || null;
           campaign.actualCountryName = resolution.actualCountryName || null;
@@ -773,13 +791,9 @@ async function refreshSingleUrl(campaignId) {
 
     if (
       !resolution.resolutionFailed &&
-      finalUrl &&
-      finalUrl !== "Loading..." &&
-      !finalUrl.startsWith("chrome-error://") &&
-      !finalUrl.includes("chromewebdata") &&
-      !finalUrl.startsWith("about:")
+      isMeaningfulFinalUrlClient(campaign.url, finalUrl)
     ) {
-      campaign.finalUrl = finalUrl;
+      campaign.finalUrl = isMeaningfulFinalUrlClient(campaign.url, finalUrl) ? finalUrl : null;
       campaign.resolutionStatus = "resolved";
       campaign.failureReason = null;
       campaign.date = formatDate(new Date());
@@ -792,12 +806,12 @@ async function refreshSingleUrl(campaignId) {
         "success",
       );
     } else if (resolution.resolutionFailed) {
-      campaign.finalUrl = finalUrl;
+      campaign.finalUrl = isMeaningfulFinalUrlClient(campaign.url, finalUrl) ? finalUrl : null;
       campaign.resolutionStatus = "failed";
       campaign.failureReason =
-        resolution.verificationError || "URL resolution failed.";
+        resolution.failureReason || resolution.verificationError || "URL resolution failed.";
       showNotification(
-        isUsableFinalUrlClient(finalUrl)
+        isMeaningfulFinalUrlClient(campaign.url, finalUrl)
           ? `⚠️ Final URL loaded, but country verification failed: ${campaign.failureReason}`
           : `❌ URL refresh failed: ${campaign.failureReason}`,
         "error",
@@ -898,7 +912,7 @@ function renderTable() {
       !isCancelled &&
       c.finalUrl !== "Loading..." &&
       (c.resolutionStatus === "failed" ||
-        !isUsableFinalUrlClient(c.finalUrl) ||
+        !isMeaningfulFinalUrlClient(c.url, c.finalUrl) ||
         String(c.finalUrl || "").includes("Timeout") ||
         String(c.finalUrl || "").includes("Network error"));
 
@@ -909,8 +923,8 @@ function renderTable() {
       finalUrlContent = `<div class="url-cell"><span class="status-badge status-error">⏹ ${escapeHtmlClient(c.finalUrl || "Cancelled")}</span></div>`;
     } else if (isError) {
       finalUrlContent = `
-            <div class="url-cell">
-              ${isUsableFinalUrlClient(c.finalUrl) ? `<a class="url-text" href="${escapeHtmlClient(c.finalUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtmlClient(c.finalUrl)}</a>` : ""}
+            <div class="url-cell final-url-cell">
+              ${isMeaningfulFinalUrlClient(c.url, c.finalUrl) ? `<a class="url-text final-url-preview" title="${escapeHtmlClient(c.finalUrl)}" href="${escapeHtmlClient(c.finalUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtmlClient(c.finalUrl)}</a>` : ""}
               <span class="status-badge status-error">❌ ${escapeHtmlClient(c.failureReason || c.finalUrl || "Resolution failed")}</span>
               <button class="copy-btn refresh-single-btn" onclick="refreshSingleUrl(${c.id})" title="Retry this URL">
                 🔄 Retry (${c.refreshCount || 0})
@@ -919,8 +933,8 @@ function renderTable() {
           `;
     } else {
       finalUrlContent = `
-            <div class="url-cell">
-              <span class="url-text">${escapeHtmlClient(c.finalUrl)}</span>
+            <div class="url-cell final-url-cell">
+              <a class="url-text final-url-preview" title="${escapeHtmlClient(c.finalUrl)}" href="${escapeHtmlClient(c.finalUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtmlClient(c.finalUrl)}</a>
               <div class="url-actions">
                 <button class="copy-btn refresh-single-btn" onclick="refreshSingleUrl(${c.id})" title="Refresh this URL">
                   🔄 Refresh URL (${c.refreshCount || 0})
@@ -951,9 +965,9 @@ function renderTable() {
           </td>
           <td contenteditable="true" onblur="updateTags(${c.id}, this.innerText)">${escapeHtmlClient(c.tags)}</td>
           <td>${c.uaType === "mobile" ? "📱 Mobile" : c.uaType === "desktop" ? "🖥️ Desktop" : "🔄 Rotating"}</td>
-          <td>
+          <td class="sticky-action-column">
             <button class="btn-danger" data-campaign-delete="${Number(c.id)}">🗑️ Delete</button>
-            ${isUsableFinalUrlClient(c.finalUrl) ? `<button class="copy-btn" onclick="copyCampaignFinal(${Number(c.id)})">📋 Copy</button>` : ""}
+            ${isMeaningfulFinalUrlClient(c.url, c.finalUrl) ? `<button class="copy-btn" onclick="copyCampaignFinal(${Number(c.id)})">📋 Copy</button>` : ""}
           </td>
         `;
     tbody.appendChild(row);
@@ -964,7 +978,7 @@ function copyCampaignFinal(campaignId) {
   const campaign = campaigns.find(
     (item) => Number(item.id) === Number(campaignId),
   );
-  if (campaign && isUsableFinalUrlClient(campaign.finalUrl))
+  if (campaign && isMeaningfulFinalUrlClient(campaign.url, campaign.finalUrl))
     copyToClipboard(campaign.finalUrl);
 }
 
@@ -984,7 +998,7 @@ function updateCampaignURL(id, newUrl) {
     // Use campaign's country for URL update
     const campaignRegion = campaign.country || "US";
     resolveFinalUrlDetails(newUrl, campaignRegion).then((resolution) => {
-      campaign.finalUrl = resolution.finalUrl;
+      campaign.finalUrl = isMeaningfulFinalUrlClient(newUrl, resolution.finalUrl) ? resolution.finalUrl : null;
       campaign.actualCountry = resolution.actualRegion;
       campaign.actualCountryName = resolution.actualCountryName;
       campaign.proxyIp = resolution.ip;
@@ -993,11 +1007,9 @@ function updateCampaignURL(id, newUrl) {
       campaign.verificationError = resolution.verificationError;
       campaign.verificationSource = resolution.verificationSource;
       campaign.redirectChain = resolution.redirectChain || [];
-      campaign.resolutionStatus = resolution.resolutionFailed
-        ? "failed"
-        : "resolved";
-      campaign.failureReason = resolution.resolutionFailed
-        ? resolution.verificationError || "URL resolution failed."
+      campaign.resolutionStatus = !resolution.resolutionFailed && isMeaningfulFinalUrlClient(newUrl, resolution.finalUrl) ? "resolved" : "failed";
+      campaign.failureReason = campaign.resolutionStatus === "failed"
+        ? resolution.failureReason || resolution.verificationError || "No redirect destination; URL remained unchanged."
         : null;
       campaign.date = formatDate(new Date());
       renderTable();
@@ -1127,7 +1139,7 @@ function exportCSV() {
   let csv =
     "Date,Campaign URL,Final URL,Redirect Chain,Resolution Status,Failure Reason,Country,Actual Country,Proxy IP,Country Match,Tags,UA Type\n";
   campaigns.forEach((c) => {
-    const resolved = isUsableFinalUrlClient(c.finalUrl);
+    const resolved = isMeaningfulFinalUrlClient(c.url, c.finalUrl);
     const status =
       c.resolutionStatus ||
       (resolved
@@ -1711,7 +1723,7 @@ function mergeCampaignImport(batch) {
     if (existing && campaign.importSnapshot === snapshot) continue;
     campaign.url = item.original_url;
     campaign.importBatchId = Number(batch.id);
-    campaign.finalUrl = isUsableFinalUrlClient(item.final_url)
+    campaign.finalUrl = isMeaningfulFinalUrlClient(item.original_url, item.final_url)
       ? item.final_url
       : item.status === "cancelled"
         ? item.failure_reason || "Cancelled"
@@ -1734,7 +1746,10 @@ function mergeCampaignImport(batch) {
     campaign.verificationError = item.verification_error || null;
     campaign.failureReason = item.failure_reason || null;
     campaign.requestId = item.request_id || null;
-    campaign.resolutionStatus = item.status;
+    campaign.resolutionStatus = item.status === "resolved" && !isMeaningfulFinalUrlClient(item.original_url, item.final_url) ? "failed" : item.status;
+    if (campaign.resolutionStatus === "failed" && item.status === "resolved" && !item.failure_reason) {
+      campaign.failureReason = "No redirect destination; URL remained unchanged.";
+    }
     campaign.importSnapshot = snapshot;
     changed = true;
     if (!existing) campaigns.push(campaign);

@@ -61,6 +61,7 @@
             </button>
           </div>
           <select class="custom-select" id="sortDate">
+            <option value="source" selected>📄 Original upload order</option>
             <option value="newest">📅 Sort by Newest</option>
             <option value="oldest">📅 Sort by Oldest</option>
           </select>
@@ -92,11 +93,14 @@
           <span class="muted" id="count"></span>
         </div>
 
+        <div class="table-scroll scheduled-results-scroll">
         <table id="resultsTable">
           <thead>
             <tr>
               <th class="admin-only">Scheduled Job by</th>
               <th>Resolved At (IST)</th>
+              <th>Job ID</th>
+              <th>Source URL #</th>
               <th>Original URL</th>
               <th>Final URL</th>
               <th>Redirect Chain</th>
@@ -112,7 +116,7 @@
           <tbody id="tableBody"></tbody>
           <tfoot>
             <tr id="loadingRow" style="display: none">
-              <td colspan="12" style="text-align: center; font-style: italic">
+              <td colspan="14" style="text-align: center; font-style: italic">
                 <div class="loader">
                   <span class="loader-text">loading...</span>
                   <span class="load"></span>
@@ -121,6 +125,7 @@
             </tr>
           </tfoot>
         </table>
+        </div>
         <div class="pagination-controls">
           <div
             style="

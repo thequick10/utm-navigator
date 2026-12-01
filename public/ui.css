@@ -508,6 +508,48 @@ body.wp-admin-body .url-text {
   overflow-wrap: anywhere;
   word-break: break-word;
 }
+body.wp-admin-body .final-url-cell {
+  width: 14rem;
+  min-width: 12rem;
+  max-width: 14rem;
+  vertical-align: top;
+}
+body.wp-admin-body .final-url-preview {
+  display: -webkit-box;
+  width: min(100%, 14rem);
+  max-width: 14rem;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 1.4;
+  text-decoration: underline;
+  text-decoration-color: rgba(21, 95, 159, 0.3);
+  text-underline-offset: 0.12em;
+}
+body.wp-admin-body .table-scroll .sticky-action-column {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  min-width: 8rem;
+  background: rgba(249, 251, 254, 0.97);
+  box-shadow: -0.45rem 0 0.75rem rgba(25, 42, 66, 0.08);
+  backdrop-filter: blur(0.5rem);
+}
+body.wp-admin-body .table-scroll thead .sticky-action-column {
+  z-index: 4;
+}
+body.wp-admin-body .job-export-action {
+  border-color: var(--ui-green-line);
+  background: var(--ui-green-soft);
+  color: var(--ui-green-contrast);
+}
+body.wp-admin-body .job-export-action:hover {
+  border-color: var(--ui-green-strong);
+  background: var(--ui-green-strong);
+  color: var(--ui-white);
+}
 
 /* Analytics, empty states, feedback, and overlays */
 body.wp-admin-body .stats-cards,

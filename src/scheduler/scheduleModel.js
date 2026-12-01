@@ -1,4 +1,5 @@
 import { getDbPool, handlePoolError } from '../db.js';
+import { isMeaningfulFinalUrl } from '../models/resolutionStatsModel.js';
 
 /**
  * Creates a new scheduled job in the database.
@@ -227,7 +228,7 @@ export async function createScheduledResult({ jobId, originalUrl, rowIndex = nul
            final_url = VALUES(final_url), redirect_chain = VALUES(redirect_chain), status = VALUES(status), error_message = VALUES(error_message),
            actual_country = VALUES(actual_country), actual_country_name = VALUES(actual_country_name), proxy_ip = VALUES(proxy_ip),
            region_match = VALUES(region_match), verification_status = VALUES(verification_status), verification_error = VALUES(verification_error), resolved_at = CURRENT_TIMESTAMP`,
-          [jobId, originalUrl, rowIndex, isUsableStoredUrl(finalUrl) ? finalUrl : null, JSON.stringify(Array.isArray(redirectChain) ? redirectChain : []), country, uaType, notes, status === 'resolved' && isUsableStoredUrl(finalUrl) ? 'resolved' : status, status === 'resolved' && isUsableStoredUrl(finalUrl) ? errorMessage : (errorMessage || 'Invalid final destination'), actualCountry, actualCountryName, proxyIp, regionMatch == null ? null : (regionMatch ? 1 : 0), verificationStatus, verificationError]
+          [jobId, originalUrl, rowIndex, isMeaningfulFinalUrl(originalUrl, finalUrl) ? finalUrl : null, JSON.stringify(Array.isArray(redirectChain) ? redirectChain : []), country, uaType, notes, status === 'resolved' && isMeaningfulFinalUrl(originalUrl, finalUrl) ? 'resolved' : (status === 'resolved' ? 'failed' : status), status === 'resolved' && isMeaningfulFinalUrl(originalUrl, finalUrl) ? null : (errorMessage || (isUsableStoredUrl(finalUrl) ? 'No redirect destination; URL remained unchanged.' : 'Invalid final destination')), actualCountry, actualCountryName, proxyIp, regionMatch == null ? null : (regionMatch ? 1 : 0), verificationStatus, verificationError]
         );
         return result.insertId;
       } finally {
@@ -298,7 +299,7 @@ export async function getScheduledResults({ userId } = {}) {
   const connection = await pool.getConnection();
   try {
     let query = `
-      SELECT r.*, u.username
+      SELECT r.*, u.username, j.file_name, j.scheduled_at AS job_scheduled_at
       FROM scheduled_results r
       JOIN scheduled_jobs j ON r.job_id = j.id
       JOIN users u ON j.user_id = u.id
@@ -319,6 +320,37 @@ export async function getScheduledResults({ userId } = {}) {
   }
 }
 
+export async function getScheduledJobExportData({ jobId, userId, isAdmin = false }) {
+  const pool = getDbPool();
+  const connection = await pool.getConnection();
+  try {
+    const [jobs] = await connection.query(
+      `SELECT id, file_name, mime_type, file_content FROM scheduled_jobs WHERE id = ? AND (? = 1 OR user_id = ?)`,
+      [jobId, isAdmin ? 1 : 0, userId]
+    );
+    if (!jobs.length) return null;
+    const [results] = await connection.query(
+      `SELECT * FROM scheduled_results WHERE job_id = ? ORDER BY row_index IS NULL, row_index ASC, id ASC`,
+      [jobId]
+    );
+    return { job: jobs[0], results };
+  } finally {
+    connection.release();
+  }
+}
+
+export async function getScheduledJobFilesForLegacyResults({ jobIds, userId, isAdmin = false }) {
+  const ids = [...new Set((jobIds || []).map(Number).filter(Number.isInteger))];
+  if (!ids.length) return [];
+  const pool = getDbPool();
+  const placeholders = ids.map(() => '?').join(',');
+  const [rows] = await pool.query(
+    `SELECT id AS job_id, file_name, mime_type, file_content FROM scheduled_jobs WHERE id IN (${placeholders}) AND (? = 1 OR user_id = ?)`,
+    [...ids, isAdmin ? 1 : 0, userId]
+  );
+  return rows;
+}
+
 /**
  * Updates a single scheduled result.
  *
@@ -332,12 +364,19 @@ export async function updateScheduledResult({ resultId, finalUrl, redirectChain,
   const pool = getDbPool();
   const connection = await pool.getConnection();
   try {
+    const [existing] = await connection.query(
+      `SELECT r.original_url FROM scheduled_results r JOIN scheduled_jobs j ON r.job_id = j.id
+       WHERE r.id = ? AND (? = 1 OR j.user_id = ?)`,
+      [resultId, isAdmin ? 1 : 0, userId]
+    );
+    if (!existing.length) return false;
+    const safeFinalUrl = isMeaningfulFinalUrl(existing[0].original_url, finalUrl) ? finalUrl : null;
     const [result] = await connection.query(
       `UPDATE scheduled_results r JOIN scheduled_jobs j ON r.job_id = j.id
        SET r.final_url = ?, r.redirect_chain = COALESCE(?, r.redirect_chain), r.status = ?, r.error_message = ?, r.country = COALESCE(?, r.country), r.uaType = COALESCE(?, r.uaType), r.notes = COALESCE(?, r.notes),
        r.actual_country = COALESCE(?, r.actual_country), r.actual_country_name = COALESCE(?, r.actual_country_name), r.proxy_ip = COALESCE(?, r.proxy_ip), r.region_match = COALESCE(?, r.region_match), r.verification_status = COALESCE(?, r.verification_status), r.verification_error = COALESCE(?, r.verification_error), r.resolved_at = CURRENT_TIMESTAMP
        WHERE r.id = ? AND (? = 1 OR j.user_id = ?)`,
-      [status === 'resolved' && isUsableStoredUrl(finalUrl) ? finalUrl : null, redirectChain == null ? null : JSON.stringify(Array.isArray(redirectChain) ? redirectChain : []), status === 'resolved' && isUsableStoredUrl(finalUrl) ? 'resolved' : 'failed', status === 'resolved' && isUsableStoredUrl(finalUrl) ? null : (errorMessage || 'Invalid final destination or resolution failed'), country || null, uaType || null, notes ?? null, actualCountry || null, actualCountryName || null, proxyIp || null, regionMatch == null ? null : (regionMatch ? 1 : 0), verificationStatus || null, verificationError || null, resultId, isAdmin ? 1 : 0, userId]
+      [safeFinalUrl, redirectChain == null ? null : JSON.stringify(Array.isArray(redirectChain) ? redirectChain : []), status === 'resolved' && safeFinalUrl ? 'resolved' : 'failed', status === 'resolved' && safeFinalUrl ? null : (errorMessage || (isUsableStoredUrl(finalUrl) ? 'No redirect destination; URL remained unchanged.' : 'Invalid final destination or resolution failed')), country || null, uaType || null, notes ?? null, actualCountry || null, actualCountryName || null, proxyIp || null, regionMatch == null ? null : (regionMatch ? 1 : 0), verificationStatus || null, verificationError || null, resultId, isAdmin ? 1 : 0, userId]
     );
     return result.affectedRows === 1;
   } finally {

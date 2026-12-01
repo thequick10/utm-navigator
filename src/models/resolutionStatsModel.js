@@ -53,13 +53,15 @@ export async function recordResolutionAttempt({
   durationMs = null,
 }) {
   const pool = getDbPool();
-  const safeFinalUrl = isUsableFinalUrl(finalUrl) ? finalUrl : null;
+  const safeFinalUrl = isMeaningfulFinalUrl(originalUrl, finalUrl) ? finalUrl : null;
   const safeStatus =
     status === "resolved" && safeFinalUrl ? "resolved" : "failed";
   const reason =
     safeStatus === "failed"
       ? failureReason ||
-        (finalUrl
+        (isUsableFinalUrl(finalUrl) && !isMeaningfulFinalUrl(originalUrl, finalUrl)
+          ? 'No redirect destination; URL remained unchanged.'
+          : finalUrl
           ? `Invalid final destination: ${finalUrl}`
           : "URL resolution failed")
       : null;
@@ -93,6 +95,20 @@ export function isUsableFinalUrl(value) {
     return false;
   try {
     return ["http:", "https:"].includes(new URL(value).protocol);
+  } catch {
+    return false;
+  }
+}
+
+export function isMeaningfulFinalUrl(originalUrl, finalUrl) {
+  if (!isUsableFinalUrl(finalUrl)) return false;
+  try {
+    const normalize = (value) => {
+      const parsed = new URL(value);
+      parsed.hash = '';
+      return parsed.href;
+    };
+    return normalize(originalUrl) !== normalize(finalUrl);
   } catch {
     return false;
   }

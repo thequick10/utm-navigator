@@ -182,7 +182,7 @@ Campaign file imports are accepted into a database-backed background queue. The 
 
 Imports can be paused, resumed, or cancelled. A URL already being resolved may finish its network request when pause or cancellation is requested. On cancellation, all unfinished URL rows are marked cancelled, and late results cannot overwrite that status. The cancellation record includes the cancelling account's username. Deleting an import removes its stored URL details and associated campaign rows. Campaign rows are browser-local, so cache removal synchronizes across open Campaigns tabs in the same browser profile.
 
-The resolver records the HTTP(S) navigation URLs in order, and both the campaign table and scheduled results table show the chain in a collapsible cell. Campaign CSV and scheduled result CSV/XLSX exports include the chain. Application delete, pause, and cancel actions use a shared confirmation dialog; authenticated application pages use the shared page loader.
+The resolver records the HTTP(S) navigation URLs in order, and both the campaign table and scheduled results table show the chain in a collapsible cell. Campaign CSV and scheduled result CSV/XLSX exports include the chain. Scheduled CSV/XLSX results and per-job CSV exports preserve the input URL sequence; the results table also shows each result's Job ID and source URL position. The Scheduled Jobs page provides a per-job export action after results are available. Final URL cells are kept compact with the full destination available on hover/open. A URL counts as resolved only when it ends at a valid HTTP(S) destination that differs from the submitted URL. Country verification unavailability is recorded separately and does not discard a valid changed destination; a confirmed country mismatch remains a failed resolution while retaining the last valid changed redirect URL when available. Application delete, pause, and cancel actions use a shared confirmation dialog; authenticated application pages use the shared page loader.
 
 The optional monthly cleanup is a separate process. To run it, set `DB_WIPE_ENABLED=true` and start it in its own terminal:
 
@@ -234,6 +234,8 @@ GET /resolve-multiple?url=<URL>&regions=<COUNTRY_CODES>&uaType=<desktop|mobile|r
 
 Navigation attempts emit structured JSON logs with request ID, URL host, requested country, attempt number, timeout, duration, navigation stage, HTTP status when available, failure code, outcome, and final browser URL. When verification fails, the resolver selects the last valid HTTP(S) redirect-chain URL as the fallback; internal browser URLs such as `about:blank` and `chrome-error://` are never returned as destinations. If the chain contains no valid HTTP(S) URL, the destination is reported as not resolved.
 
+Slow navigation retries are enabled by default for timeouts and selected transient connection failures. Each URL gets its configured normal timeout first (45 seconds by default) and at most one retry in a fresh browser session for the same requested country (90 seconds by default). Configure with `NAVIGATION_TIMEOUT`, `SLOW_URL_RETRY_ENABLED`, `SLOW_URL_MAX_RETRIES` (maximum 1), and `SLOW_URL_RETRY_TIMEOUT`; timeout values are bounded to 180 seconds. Each attempt and each country-verification lookup is logged separately with the request ID and timing details.
+
 ### Campaign imports (authenticated)
 
 ```http
@@ -255,6 +257,7 @@ PATCH  /api/schedules/:id
 POST   /api/schedules/:id/control
 DELETE /api/schedules/:id
 GET    /api/scheduled-results
+GET    /api/schedules/:id/export.csv
 PUT    /api/scheduled-results/:id
 DELETE /api/scheduled-results/:id
 DELETE /api/scheduled-results/all

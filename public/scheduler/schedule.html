@@ -150,6 +150,7 @@
           <button type="submit" class="schedule-btn">Schedule Job</button>
         </form>
         <div class="controls">
+          <div class="table-scroll scheduled-jobs-scroll">
           <table class="table">
             <thead>
               <tr>
@@ -161,13 +162,14 @@
                 <th>Status</th>
                 <th>Scheduled At (IST)</th>
                 <th>Created At (IST)</th>
-                <th>Job actions</th>
+                <th class="sticky-action-column">Job actions</th>
               </tr>
             </thead>
             <tbody id="jobs-table-body">
               <!-- Job rows will be inserted here -->
             </tbody>
           </table>
+          </div>
         </div>
       </div>
     </div>

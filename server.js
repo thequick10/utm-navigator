@@ -54,7 +54,10 @@ import {
   finishJobIfUncontrolled,
   requestJobControl,
   updateScheduledTime,
+  getScheduledJobExportData,
+  getScheduledJobFilesForLegacyResults,
 } from "./src/scheduler/scheduleModel.js";
+import { parseScheduledJobFile } from "./src/scheduler/scheduledFileParser.js";
 import {
   updateResolutionStats,
   resetResolutionStats,
@@ -62,6 +65,7 @@ import {
   getResolutionAnalytics,
   getResolutionTimingRows,
   isUsableFinalUrl,
+  isMeaningfulFinalUrl,
 } from "./src/models/resolutionStatsModel.js";
 import {
   createCampaignImport,
@@ -78,9 +82,6 @@ import {
   deleteCampaignImport,
 } from "./src/models/campaignImportModel.js";
 import multer from "multer";
-import csv from "csv-parser";
-import { Readable } from "stream";
-import xlsx from "xlsx";
 import puppeteer from "puppeteer-core";
 
 dotenv();
@@ -1407,6 +1408,86 @@ app.post("/api/activities", requireAuth, async (req, res) => {
 // Scheduling
 const upload = multer({ storage: multer.memoryStorage() });
 
+async function hydrateLegacyScheduledRowIndexes(results, userId, isAdmin, suppliedJob = null) {
+  const missingByJob = new Set(results.filter((row) => row.row_index == null).map((row) => Number(row.job_id)));
+  if (!missingByJob.size) return results;
+  const sources = suppliedJob
+    ? [suppliedJob]
+    : await getScheduledJobFilesForLegacyResults({ jobIds: [...missingByJob], userId, isAdmin });
+  const sourceById = new Map(sources.map((source) => [Number(source.job_id ?? source.id), source]));
+  for (const jobId of missingByJob) {
+    const source = sourceById.get(jobId);
+    if (!source) continue;
+    try {
+      const inputRows = await parseScheduledJobFile({
+        mime_type: source.mime_type,
+        file_content: source.file_content,
+      });
+      const usedIndexes = new Set(results
+        .filter((row) => Number(row.job_id) === jobId && row.row_index != null)
+        .map((row) => Number(row.row_index)));
+      const indexesByUrl = new Map();
+      for (const inputRow of inputRows) {
+        const key = String(inputRow.url || '').trim();
+        const positions = indexesByUrl.get(key) || [];
+        positions.push(inputRow.rowIndex);
+        indexesByUrl.set(key, positions);
+      }
+      for (const result of results) {
+        if (Number(result.job_id) !== jobId || result.row_index != null) continue;
+        const positions = indexesByUrl.get(String(result.original_url || '').trim()) || [];
+        const matchedIndex = positions.find((index) => !usedIndexes.has(index));
+        if (matchedIndex !== undefined) {
+          result.row_index = matchedIndex;
+          usedIndexes.add(matchedIndex);
+        }
+      }
+    } catch (error) {
+      console.warn(`[Schedule Export] Could not reconstruct source order for job ${jobId}:`, error.message);
+    }
+  }
+  return results;
+}
+
+function csvCell(value) {
+  let text = String(value ?? '');
+  if (/^[\s]*[=+@\-]/.test(text)) text = `'${text}`;
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+function serializeScheduledResultsCsv(job, results) {
+  const headers = [
+    'Job ID', 'File Name', 'Source URL Position', 'Original URL', 'Final URL',
+    'Redirect Chain', 'Status', 'Failure Reason', 'Requested Country',
+    'Actual Country', 'Proxy IP', 'Country Match', 'Verification Status',
+    'Verification Error', 'Notes', 'UA Type', 'Resolved At (UTC)',
+  ];
+  const ordered = [...results].sort((a, b) => {
+    const left = a.row_index == null ? Number.MAX_SAFE_INTEGER : Number(a.row_index);
+    const right = b.row_index == null ? Number.MAX_SAFE_INTEGER : Number(b.row_index);
+    return left - right || Number(a.id) - Number(b.id);
+  });
+  const lines = [headers.map(csvCell).join(',')];
+  for (const result of ordered) {
+    let chain = result.redirect_chain;
+    if (typeof chain === 'string') {
+      try { chain = JSON.parse(chain); } catch { chain = []; }
+    }
+    if (!Array.isArray(chain)) chain = [];
+    const match = result.region_match == null ? 'unavailable' : Number(result.region_match) === 1 ? 'matched' : 'mismatch';
+    const values = [
+      job.id, job.file_name, result.row_index == null ? '' : Number(result.row_index) + 1,
+      result.original_url, isMeaningfulFinalUrl(result.original_url, result.final_url) ? result.final_url : '',
+      chain.join(' -> '), result.status, result.error_message || '', result.country || '',
+      result.actual_country || '', result.proxy_ip || '', match,
+      result.verification_status || 'unavailable', result.verification_error || '',
+      result.notes || '', result.uaType || '', result.resolved_at || '',
+    ];
+    lines.push(values.map(csvCell).join(','));
+  }
+  return `${lines.join('\r\n')}\r\n`;
+}
+
 app.post(
   "/api/schedule",
   requireRole("Admin", "Coordinator"),
@@ -1482,6 +1563,28 @@ app.get(
 );
 
 app.get(
+  "/api/schedules/:id/export.csv",
+  requireRole("Admin", "Coordinator"),
+  async (req, res) => {
+    try {
+      const jobId = Number(req.params.id);
+      if (!Number.isInteger(jobId) || jobId <= 0) return res.status(400).json({ error: 'Invalid scheduled job ID.' });
+      const isAdmin = req.session.user.role === 'Admin';
+      const data = await getScheduledJobExportData({ jobId, userId: req.session.user.id, isAdmin });
+      if (!data) return res.status(404).json({ error: 'Scheduled job not found.' });
+      await hydrateLegacyScheduledRowIndexes(data.results, req.session.user.id, isAdmin, { ...data.job, job_id: data.job.id });
+      const baseName = String(data.job.file_name || `scheduled-job-${jobId}`).replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 80) || `scheduled-job-${jobId}`;
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${baseName}-results.csv"`);
+      return res.send(serializeScheduledResultsCsv(data.job, data.results));
+    } catch (error) {
+      console.error('[Schedule Export] Failed:', error);
+      return res.status(500).json({ error: 'Could not export scheduled job results.' });
+    }
+  },
+);
+
+app.get(
   "/api/scheduled-results",
   requireRole("Admin", "Coordinator"),
   async (req, res) => {
@@ -1490,6 +1593,11 @@ app.get(
         req.session.user.role === "Admin"
           ? await getScheduledResults()
           : await getScheduledResults({ userId: req.session.user.id });
+      await hydrateLegacyScheduledRowIndexes(
+        results,
+        req.session.user.id,
+        req.session.user.role === 'Admin',
+      );
       res.json(results);
     } catch (e) {
       console.error("Error fetching scheduled results:", e);
@@ -1744,118 +1852,7 @@ async function processJob(job) {
   let failedCount = 0;
 
   try {
-    // Parse file data (your existing code)
-    let data = [];
-    const fileContent = job.file_content;
-
-    if (job.mime_type === "text/csv") {
-      const records = await new Promise((resolve, reject) => {
-        const parsed = [];
-        Readable.from([fileContent.toString("utf-8")])
-          .pipe(csv())
-          .on("data", (row) => parsed.push(row))
-          .on("end", () => resolve(parsed))
-          .on("error", reject);
-      });
-      if (!records.length) throw new Error("CSV file is empty.");
-      const headers = Object.keys(records[0]);
-      const findHeader = (patterns) =>
-        headers.find((header) =>
-          patterns.some((pattern) =>
-            header
-              .replace(/^\uFEFF/, "")
-              .trim()
-              .toLowerCase()
-              .includes(pattern),
-          ),
-        );
-      const urlKey = findHeader(["url", "link", "campaign"]);
-      const notesKey = findHeader(["tag", "note", "description"]);
-      const countryKey = findHeader(["country", "location", "region", "geo"]);
-      const uaKey = findHeader(["ua-type", "user-agent", "ua"]);
-      if (!urlKey) throw new Error("No URL column found in CSV.");
-      for (const record of records) {
-        const url = String(record[urlKey] || "").trim();
-        if (!url) continue;
-        data.push({
-          url,
-          notes: notesKey ? String(record[notesKey] || "").trim() : "",
-          country: (countryKey
-            ? String(record[countryKey] || "US").trim()
-            : "US"
-          )
-            .toUpperCase()
-            .slice(0, 10),
-          uaType: uaKey
-            ? String(record[uaKey] || "random")
-                .trim()
-                .toLowerCase()
-            : "random",
-        });
-      }
-    } else if (
-      job.mime_type ===
-      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    ) {
-      const workbook = xlsx.read(fileContent, { type: "buffer" });
-      const sheetName = workbook.SheetNames[0];
-      const worksheet = workbook.Sheets[sheetName];
-      const jsonData = xlsx.utils.sheet_to_json(worksheet, { header: 1 });
-
-      if (jsonData.length === 0) throw new Error("XLSX file is empty.");
-
-      const headers = jsonData[0].map((h) =>
-        String(h || "")
-          .trim()
-          .toLowerCase(),
-      );
-
-      const urlIndex = headers.findIndex(
-        (h) =>
-          h.includes("url") || h.includes("link") || h.includes("campaign"),
-      );
-      const notesIndex = headers.findIndex(
-        (h) =>
-          h.includes("tag") || h.includes("note") || h.includes("description"),
-      );
-      const countryIndex = headers.findIndex(
-        (h) =>
-          h.includes("country") ||
-          h.includes("location") ||
-          h.includes("region") ||
-          h.includes("geo"),
-      );
-      const uaTypeIndex = headers.findIndex(
-        (h) =>
-          h.includes("ua-type") || h.includes("user-agent") || h.includes("ua"),
-      );
-
-      if (urlIndex === -1) throw new Error("No URL column found in XLSX.");
-
-      for (let i = 1; i < jsonData.length; i++) {
-        const row = jsonData[i];
-        if (!row || row.length === 0) continue;
-        if (row[urlIndex]) {
-          data.push({
-            url: String(row[urlIndex] || "").trim(),
-            notes:
-              notesIndex !== -1 ? String(row[notesIndex] || "").trim() : "",
-            country: (countryIndex !== -1
-              ? String(row[countryIndex] || "US").trim()
-              : "US"
-            )
-              .toUpperCase()
-              .slice(0, 10),
-            uaType: (uaTypeIndex !== -1
-              ? String(row[uaTypeIndex] || "random").trim()
-              : "random"
-            ).toLowerCase(),
-          });
-        }
-      }
-    } else {
-      throw new Error(`Unsupported mime type: ${job.mime_type}`);
-    }
+    let data = await parseScheduledJobFile(job);
 
     if (!data.length)
       throw new Error("No URL rows were found in the uploaded file.");
@@ -1868,9 +1865,7 @@ async function processJob(job) {
     const completedRows = new Set(priorProgress.completedRowIndexes);
     for (let i = 0; i < priorProgress.legacyProcessed; i++)
       completedRows.add(i);
-    data = data
-      .map((row, rowIndex) => ({ ...row, rowIndex }))
-      .filter((row) => !completedRows.has(row.rowIndex));
+    data = data.filter((row) => !completedRows.has(row.rowIndex));
 
     // Process in smaller batches to prevent connection timeout
     const configuredConcurrency = Number(
@@ -1908,7 +1903,7 @@ async function processJob(job) {
           const safeFinalUrl = isUsableFinalUrl(result.finalUrl)
             ? result.finalUrl
             : null;
-          const status = safeFinalUrl ? "resolved" : "failed";
+          const status = safeFinalUrl && !result.error ? "resolved" : "failed";
           const failureReason =
             result.error ||
             (safeFinalUrl

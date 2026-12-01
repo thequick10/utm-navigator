@@ -141,7 +141,7 @@ fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store" })
         }
         const batch = await request(`/api/campaign-imports/${id}`);
         const holder = row.querySelector(".import-details");
-        holder.innerHTML = `<table><thead><tr><th>Input URL</th><th>Final URL</th><th>Status / reason</th><th>Redirect chain</th></tr></thead><tbody>${(batch.items || []).map((i) => `<tr><td>${esc(i.original_url)}</td><td>${esc(i.final_url || "—")}</td><td>${esc(i.status)}${i.failure_reason ? ` · ${esc(i.failure_reason)}` : ""}</td><td>${(Array.isArray(i.redirect_chain) ? i.redirect_chain : []).map(esc).join(" → ") || "—"}</td></tr>`).join("")}</tbody></table><button type="button" data-export="${id}">Export CSV</button>`;
+        holder.innerHTML = `<table><thead><tr><th>Input URL</th><th>Final URL</th><th>Status / reason</th><th>Redirect chain</th></tr></thead><tbody>${(batch.items || []).map((i) => `<tr><td>${esc(i.original_url)}</td><td class="final-url-cell"><span class="final-url-preview" title="${esc(i.final_url || "—")}">${esc(i.final_url || "—")}</span></td><td>${esc(i.status)}${i.failure_reason ? ` · ${esc(i.failure_reason)}` : ""}</td><td>${(Array.isArray(i.redirect_chain) ? i.redirect_chain : []).map(esc).join(" → ") || "—"}</td></tr>`).join("")}</tbody></table><button type="button" data-export="${id}">Export CSV</button>`;
         row.hidden = false;
         return;
       }

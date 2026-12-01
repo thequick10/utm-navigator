@@ -271,6 +271,7 @@ document.addEventListener("DOMContentLoaded", async () => {
           <td>${toIST(job.scheduled_at)}</td>
           <td>${toIST(job.created_at)}</td>
           <td class="job-actions">
+            ${done > 0 ? `<button class="job-action job-export-action" data-action="export" data-job-id="${Number(job.id)}" title="Download this job's results in uploaded URL order">Export CSV</button>` : ""}
             ${canPause ? `<button class="job-action" data-action="pause" data-job-id="${job.id}">Pause</button>` : ""}
             ${canResume ? `<button class="job-action" data-action="resume" data-job-id="${job.id}">Resume</button>` : ""}
             ${canCancel ? `<button class="job-action danger" data-action="cancel" data-job-id="${job.id}">Cancel</button>` : ""}
@@ -352,7 +353,10 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (!button) return;
     const { action, jobId } = button.dataset;
     try {
-      if (action === "delete") {
+      if (action === "export") {
+        window.location.assign(`/api/schedules/${encodeURIComponent(jobId)}/export.csv`);
+        return;
+      } else if (action === "delete") {
         if (
           !(await window.showConfirmModal({
             title: "Delete this scheduled job?",

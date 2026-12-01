@@ -24,6 +24,27 @@ function isUsableResolvedUrl(value) {
     return false;
   }
 }
+function isMeaningfulResolvedUrl(original, candidate) {
+  if (!isUsableResolvedUrl(candidate)) return false;
+  try {
+    const normalize = (value) => {
+      const parsed = new URL(value);
+      parsed.hash = "";
+      return parsed.href;
+    };
+    return normalize(original) !== normalize(candidate);
+  } catch {
+    return false;
+  }
+}
+
+function compareSourceOrder(a, b) {
+  const jobOrder = Number(a.job_id) - Number(b.job_id);
+  if (jobOrder) return jobOrder;
+  const aIndex = a.row_index == null ? Number.MAX_SAFE_INTEGER : Number(a.row_index);
+  const bIndex = b.row_index == null ? Number.MAX_SAFE_INTEGER : Number(b.row_index);
+  return aIndex - bIndex || Number(a.id) - Number(b.id);
+}
 
 // Function to convert UTC to IST
 function toIST(dateString) {
@@ -121,20 +142,17 @@ async function loadResults() {
     const res = await fetch("/api/scheduled-results", { cache: "no-store" });
     if (!res.ok) throw new Error("Failed to fetch results");
     results = (await res.json()).map((result) => {
-      if (
-        result.status === "resolved" &&
-        !isUsableResolvedUrl(result.final_url)
-      ) {
+      if (result.status === "resolved" && !isMeaningfulResolvedUrl(result.original_url, result.final_url)) {
         return {
           ...result,
           final_url: null,
           status: "failed",
-          error_message:
-            result.error_message ||
-            "Browser returned an invalid final destination.",
+          error_message: result.error_message || (isUsableResolvedUrl(result.final_url)
+            ? "No redirect destination; URL remained unchanged."
+            : "Browser returned an invalid final destination."),
         };
       }
-      if (!isUsableResolvedUrl(result.final_url))
+      if (!isMeaningfulResolvedUrl(result.original_url, result.final_url))
         return { ...result, final_url: null };
       return result;
     });
@@ -143,7 +161,7 @@ async function loadResults() {
   } catch (error) {
     console.error("Error loading results:", error);
     document.getElementById("tableBody").innerHTML =
-      `<tr><td colspan="${userRole === "Admin" ? "12" : "11"}">Error loading results.</td></tr>`;
+      `<tr><td colspan="${userRole === "Admin" ? "14" : "13"}">Error loading results.</td></tr>`;
   }
 }
 
@@ -162,7 +180,7 @@ function renderTable() {
   filteredResults = filterAndSortResults(filteredResults);
 
   if (!Array.isArray(filteredResults) || filteredResults.length === 0) {
-    const colspan = userRole === "Admin" ? 12 : 11;
+    const colspan = userRole === "Admin" ? 14 : 13;
     tableBody.innerHTML = `<tr>
       <td colspan="${colspan}" style="text-align:center; padding:16px; color:#666;">
         No scheduled results to display.
@@ -184,8 +202,10 @@ function renderTable() {
     <tr data-result-id="${result.id}">
       <td class="admin-only">${escapeHtml(result.username)}</td>
       <td>${toIST(result.resolved_at)}</td>
+      <td>${escapeHtml(result.job_id ?? "—")}</td>
+      <td>${result.row_index == null ? "—" : Number(result.row_index) + 1}</td>
       <td>${escapeHtml(result.original_url)}</td>
-      <td>${result.final_url === "Loading..." ? '<span class="status-badge status-loading"><span class="loading-spinner"></span>Loading...</span>' : isUsableResolvedUrl(result.final_url) ? escapeHtml(result.final_url) : '<span class="muted">Not resolved</span>'}</td>
+      <td class="final-url-cell">${result.final_url === "Loading..." ? '<span class="status-badge status-loading"><span class="loading-spinner"></span>Loading...</span>' : isMeaningfulResolvedUrl(result.original_url, result.final_url) ? `<a class="final-url-preview" href="${escapeHtml(result.final_url)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(result.final_url)}">${escapeHtml(result.final_url)}</a>` : '<span class="muted">Not resolved</span>'}</td>
       <td>${renderScheduledRedirectChain(result.redirect_chain, result.final_url)}</td>
       <td>${result.status === "resolved" ? "—" : escapeHtml(result.error_message || "Resolution failed")}</td>
       <td>
@@ -259,8 +279,8 @@ function renderTable() {
       <td class="editable-result-notes" contenteditable="${result.status !== "cancelled"}" data-result-id="${result.id}" title="Click to edit notes">${escapeHtml(result.notes || "")}</td>
       <td>${escapeHtml(result.uaType || "uAType Not Found")}</td>
       <td><span class="status status-${escapeHtml(result.status)}">${escapeHtml(result.status)}</span></td>
-      <td>
-        <button class="refresh-button" data-result-id="${result.id}">Refresh URL</button>
+      <td class="sticky-action-column">
+        <button class="refresh-button" data-result-id="${result.id}" title="Retry URL resolution">Refresh</button>
         <button class="copy-final-button" data-result-id="${result.id}" style="margin-top:6px;">Copy URL</button>
         <button class="delete-result-button" data-result-id="${result.id}" style="margin-top:6px;">Delete</button>
       </td>
@@ -308,6 +328,7 @@ function filterAndSortResults(filteredResults) {
   // Sort
   const sortOrder = sortSelect.value;
   filtered.sort((a, b) => {
+    if (sortOrder === "source") return compareSourceOrder(a, b);
     if (sortOrder === "oldest") {
       return a.id - b.id;
     }
@@ -341,7 +362,7 @@ async function refreshResult(resultId) {
     result.region_match = resolution.regionMatch;
     result.verification_status = resolution.verificationStatus;
     result.verification_error = resolution.verificationError;
-    if (isUsableResolvedUrl(finalUrl) && !resolution.resolutionFailed) {
+    if (isMeaningfulResolvedUrl(result.original_url, finalUrl) && !resolution.resolutionFailed) {
       result.final_url = finalUrl;
       result.resolved_at = new Date().toISOString();
       result.status = "resolved";
@@ -367,15 +388,15 @@ async function refreshResult(resultId) {
         }),
       });
     } else {
-      result.final_url = null;
+      result.final_url = isMeaningfulResolvedUrl(result.original_url, finalUrl) ? finalUrl : null;
       result.status = "failed";
       result.error_message =
-        resolution.verificationError || "Country verification failed.";
+        resolution.failureReason || resolution.verificationError || "URL resolution failed.";
       await fetch(`/api/scheduled-results/${resultId}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          finalUrl: null,
+          finalUrl: result.final_url,
           redirectChain: result.redirect_chain,
           status: "failed",
           errorMessage: result.error_message,
@@ -418,7 +439,6 @@ async function resolveFinalUrlDetails(
   region = "US",
   uaType = "random",
 ) {
-  const fallback = "Resolution failed";
   try {
     const params = new URLSearchParams({
       url: inputUrl,
@@ -436,9 +456,9 @@ async function resolveFinalUrlDetails(
         payload.error ||
         `Server responded with ${response.status}`;
       return {
-        finalUrl: isUsableResolvedUrl(payload.finalUrl)
+        finalUrl: isMeaningfulResolvedUrl(inputUrl, payload.finalUrl)
           ? payload.finalUrl
-          : `${fallback}: ${reason}`,
+          : null,
         redirectChain: payload.redirectChain || [],
         actualCountry:
           payload.actualRegion ||
@@ -450,10 +470,11 @@ async function resolveFinalUrlDetails(
         verificationStatus: payload.countryVerificationStatus || "unavailable",
         verificationError: payload.countryVerificationError || reason,
         resolutionFailed: true,
+        failureReason: reason,
       };
     }
     const data = await response.json();
-    return isUsableResolvedUrl(data.finalUrl)
+    return isMeaningfulResolvedUrl(inputUrl, data.finalUrl)
       ? {
           finalUrl: data.finalUrl,
           redirectChain: data.redirectChain || [],
@@ -468,14 +489,15 @@ async function resolveFinalUrlDetails(
           verificationError: data.countryVerificationError || null,
           resolutionFailed: false,
         }
-      : { finalUrl: fallback, redirectChain: [], resolutionFailed: true };
+      : { finalUrl: null, redirectChain: data.redirectChain || [], resolutionFailed: true, failureReason: "No redirect destination; URL remained unchanged." };
   } catch (err) {
     console.error("Error resolving URL:", err.message);
     return {
-      finalUrl: `${fallback}: ${err.message}`,
+      finalUrl: null,
       redirectChain: [],
       resolutionFailed: true,
       verificationError: err.message,
+      failureReason: err.message,
     };
   }
 }
@@ -483,9 +505,11 @@ async function resolveFinalUrlDetails(
 function exportCSV() {
   const filteredResults = filterAndSortResults(
     showAll ? results : results.filter((r) => !hiddenResults.includes(r.id)),
-  ); // Use filtered and sorted data
+  ).sort(compareSourceOrder);
 
   const headers = [
+    "Job ID",
+    "Source URL Position",
     "Resolved At (IST)",
     "Original URL",
     "Final URL",
@@ -509,9 +533,11 @@ function exportCSV() {
 
   filteredResults.forEach((r) => {
     const row = [
+      r.job_id,
+      r.row_index == null ? "" : Number(r.row_index) + 1,
       toIST(r.resolved_at),
       r.original_url,
-      r.final_url || "",
+      isMeaningfulResolvedUrl(r.original_url, r.final_url) ? r.final_url : "",
       parseRedirectChain(r.redirect_chain, r.final_url).join(" -> "),
       r.error_message || "",
       r.country || "",
@@ -551,16 +577,18 @@ function exportCSV() {
 function exportXLSX() {
   const filteredResults = filterAndSortResults(
     showAll ? results : results.filter((r) => !hiddenResults.includes(r.id)),
-  ); // Use filtered and sorted data
+  ).sort(compareSourceOrder);
 
   const dataForSheet = filteredResults.map((r) => {
     const row = {};
     if (userRole === "Admin") {
       row["Scheduled Job by"] = r.username;
     }
+    row["Job ID"] = r.job_id;
+    row["Source URL Position"] = r.row_index == null ? "" : Number(r.row_index) + 1;
     row["Resolved At (IST)"] = toIST(r.resolved_at);
     row["Original URL"] = r.original_url;
-    row["Final URL"] = r.final_url || "";
+    row["Final URL"] = isMeaningfulResolvedUrl(r.original_url, r.final_url) ? r.final_url : "";
     row["Redirect Chain"] = parseRedirectChain(
       r.redirect_chain,
       r.final_url,
@@ -775,7 +803,7 @@ function copyFinalUrl(resultId) {
   const r = results.find((x) => x.id === Number(resultId));
   const value = r?.final_url?.toString().trim();
 
-  if (!value || value === "Loading..." || value === "Error resolving") {
+  if (!isMeaningfulResolvedUrl(r?.original_url, value)) {
     alert("No valid final URL to copy.");
     return;
   }
